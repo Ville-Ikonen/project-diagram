@@ -1,0 +1,4 @@
+# Verification artifacts that browser tools drop into the cwd
+.playwright-mcp/
+*.png
+!docs/*.png

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project Diagram"
+  short_description: "Draw a codebase map or plan overlay as an HTML report"
+policy:
+  allow_implicit_invocation: true

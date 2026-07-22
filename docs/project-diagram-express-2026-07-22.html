@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>express — how it fits together</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "loose",
+    flowchart: { curve: "basis" },
+    sequence: { mirrorActors: false, wrap: true, width: 220, actorMargin: 60,
+                boxMargin: 12, noteMargin: 14, messageMargin: 50 } });
+  await mermaid.run();
+
+  // Pan/zoom on the overview map only — sequence diagrams fit on screen.
+  const svg = document.querySelector("#mapCard svg");
+  if (svg) {
+    svg.removeAttribute("style");          // Mermaid's inline style fights svg-pan-zoom
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "100%");
+    const pz = svgPanZoom(svg, {
+      panEnabled: true, zoomEnabled: true, dblClickZoomEnabled: true,
+      mouseWheelZoomEnabled: false,   // enabled only while Ctrl is held, so plain scroll still scrolls the page
+      fit: true, center: true, minZoom: 0.3, maxZoom: 10, zoomScaleSensitivity: 0.3,
+    });
+    window.addEventListener("keydown", (e) => { if (e.key === "Control") pz.enableMouseWheelZoom(); });
+    window.addEventListener("keyup",   (e) => { if (e.key === "Control") pz.disableMouseWheelZoom(); });
+    window.addEventListener("blur",    ()  => pz.disableMouseWheelZoom());
+    document.getElementById("zin").onclick    = () => pz.zoomIn();
+    document.getElementById("zout").onclick   = () => pz.zoomOut();
+    document.getElementById("zreset").onclick = () => { pz.resetZoom(); pz.center(); };
+    // Tech-chip toggle: pure CSS hide — the map never reflows, pan/zoom state survives.
+    const mapCard = document.getElementById("mapCard");
+    document.getElementById("ztech").onclick = (e) => {
+      mapCard.classList.toggle("hide-tech");
+      e.currentTarget.classList.toggle("opacity-40");
+    };
+    // Full-screen (both modes): re-fit on enter AND exit, after the resize settles.
+    const wrap = document.getElementById("mapWrap");
+    document.getElementById("zfull").onclick = () =>
+      document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen();
+    document.addEventListener("fullscreenchange", () =>
+      setTimeout(() => { pz.resize(); pz.fit(); pz.center(); }, 100));
+
+    // Save the map as a PNG (2x). File System Access API lets the user pick the
+    // location; falls back to a plain download, and to .svg if rasterizing fails.
+    document.getElementById("zexport").onclick = async () => {
+      const vp = svg.querySelector(".svg-pan-zoom_viewport") || svg;
+      const bb = vp.getBBox();
+      const pad = 24;
+      const w = bb.width + pad * 2, h = bb.height + pad * 2;
+      const clone = svg.cloneNode(true);
+      const cvp = clone.querySelector(".svg-pan-zoom_viewport");
+      if (cvp) cvp.removeAttribute("transform");   // undo pan/zoom for the export
+      clone.removeAttribute("style");
+      if (mapCard.classList.contains("hide-tech"))   // export matches what's on screen
+        clone.querySelectorAll(".techchip").forEach((el) => el.remove());
+      clone.setAttribute("width", w);
+      clone.setAttribute("height", h);
+      clone.setAttribute("viewBox", (bb.x - pad) + " " + (bb.y - pad) + " " + w + " " + h);
+      const extra = document.createElementNS("http://www.w3.org/2000/svg", "style");
+      extra.textContent = ".nodeLabel{font-size:1.2rem;line-height:1.3}.edgeLabel{font-size:.85rem}.cluster-label span{font-size:1.1rem;font-weight:600}.techchip{font-family:ui-monospace,monospace;font-size:.7rem;background:#e2e8f0;color:#334155;border-radius:4px;padding:0 4px}";
+      clone.insertBefore(extra, clone.firstChild);
+      const xml = new XMLSerializer().serializeToString(clone);
+      const svgBlob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+      async function save(blob, name, mime, ext) {
+        if (window.showSaveFilePicker) {
+          try {
+            const fh = await showSaveFilePicker({ suggestedName: name,
+              types: [{ description: ext.toUpperCase() + " image", accept: { [mime]: ["." + ext] } }] });
+            const ws = await fh.createWritable(); await ws.write(blob); await ws.close();
+            return;
+          } catch (e) { if (e.name === "AbortError") return; /* else fall through */ }
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+      try {
+        // data: URL, not blob: — Chromium taints the canvas for blob-URL SVGs
+        // containing foreignObject (Mermaid's HTML labels), but not data: URLs.
+        const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+        const scale = 2;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(w * scale);
+        canvas.height = Math.ceil(h * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const png = await new Promise((res) => canvas.toBlob(res, "image/png"));
+        if (!png) throw new Error("rasterize failed");
+        await save(png, "express-map.png", "image/png", "png");
+      } catch (e) {
+        await save(svgBlob, "express-map.svg", "image/svg+xml", "svg");
+      }
+    };
+  }
+
+  // Sequence-diagram actors: same colors as the map, click to open the file.
+  // Demo build: clicks open GitHub (a normal run links your local files in VS Code).
+  const ACTOR = {
+    "Conductor":       { fill: "#e0e7ff", file: "https://github.com/expressjs/express/blob/master/lib/application.js" },
+    "Factory":         { fill: "#e7e5e4", file: "https://github.com/expressjs/express/blob/master/lib/express.js" },
+    "Letter Reader":   { fill: "#dcfce7", file: "https://github.com/expressjs/express/blob/master/lib/request.js" },
+    "Letter Writer":   { fill: "#dcfce7", file: "https://github.com/expressjs/express/blob/master/lib/response.js" },
+    "Template Finder": { fill: "#fef9c3", file: "https://github.com/expressjs/express/blob/master/lib/view.js" },
+    "Toolbox":         { fill: "#dbeafe", file: "https://github.com/expressjs/express/blob/master/lib/utils.js" },
+    "Browser":         { fill: "#1e293b", dark: true },
+    "node:http":       { fill: "#1e293b", dark: true },
+    "router":          { fill: "#1e293b", dark: true },
+    "Template engine": { fill: "#1e293b", dark: true },
+    "Your handler":    { fill: "#ffffff" },
+  };
+  function decorate(svgEl) {
+    svgEl.querySelectorAll("text").forEach((t) => {
+      const name = t.textContent.trim();
+      const key = Object.keys(ACTOR).find((k) => name.startsWith(k));
+      if (!key) return;
+      const g = t.closest("g");
+      const rect = g && g.querySelector("rect");
+      if (!rect) return;
+      const a = ACTOR[key];
+      rect.style.fill = a.fill;
+      rect.style.stroke = a.dark ? "#0f172a" : "#94a3b8";
+      if (a.dark) {   // must set tspan fills too or the text stays black on black
+        t.style.fill = "#f1f5f9";
+        t.querySelectorAll("tspan").forEach((sp) => { sp.style.fill = "#f1f5f9"; sp.setAttribute("fill", "#f1f5f9"); });
+      }
+      if (a.file) {
+        g.style.cursor = "pointer";
+        g.addEventListener("click", () => { window.open(a.file, "_blank"); });
+      }
+    });
+  }
+  // Each action diagram renders the first time its section is expanded
+  // (Mermaid can't measure inside a closed <details>).
+  document.querySelectorAll("details.action").forEach((d) => {
+    d.addEventListener("toggle", async () => {
+      if (!d.open) return;
+      const pre = d.querySelector("pre.mermaid-lazy");
+      if (!pre) return;
+      pre.classList.remove("mermaid-lazy");
+      pre.classList.add("mermaid");
+      await mermaid.run({ nodes: [pre] });
+      const s = pre.querySelector("svg");
+      if (s) decorate(s);
+    });
+  });
+</script>
+<style>
+  .mermaid { display: flex; justify-content: center; }
+  .mermaid svg { max-width: 100%; height: auto; }
+  #mapCard { display: block; height: 100%; margin: 0; }
+  #mapCard svg { max-width: none; height: 100%; }
+  #mapCard svg .node { cursor: pointer; }
+  #mapCard .nodeLabel { font-size: 1.2rem; line-height: 1.3; }
+  #mapCard .edgeLabel { font-size: 0.85rem; }
+  #mapCard .cluster-label span { font-size: 1.1rem; font-weight: 600; }
+  #mapCard .techchip { font-family: ui-monospace, monospace; font-size: 0.7rem;
+    background: #e2e8f0; color: #334155; border-radius: 4px; padding: 0 4px; }
+  #mapCard.hide-tech .techchip { display: none; }
+  a.srclink { text-decoration: underline dotted; text-underline-offset: 2px; }
+  a.srclink:hover { color: #4f46e5; }
+  /* loop frames in sequence diagrams: orange so they stand out */
+  .mermaid svg .loopLine { stroke: #ea580c !important; }
+  .mermaid svg .labelBox { fill: #ffedd5 !important; stroke: #ea580c !important; }
+  .mermaid svg .labelText, .mermaid svg .labelText > tspan,
+  .mermaid svg .loopText, .mermaid svg .loopText > tspan { fill: #ea580c !important; }
+  /* collapsible action sections */
+  details.action summary { cursor: pointer; list-style: none; }
+  details.action summary::-webkit-details-marker { display: none; }
+  details.action summary .chev::before { content: "+"; }
+  details.action[open] summary .chev::before { content: "\2212"; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-5xl mx-auto px-6 py-12 space-y-16">
+
+  <header class="space-y-4">
+    <h1 class="font-serif text-4xl">express <span class="text-slate-400">— how it fits together</span></h1>
+    <p class="text-slate-600 max-w-3xl">
+      Express is the little engine most Node websites are built on. You hand it a list of
+      rules — "when someone asks for <span class="font-mono text-sm">/hello</span>, run this" — and it takes care of
+      listening for visitors, figuring out which rule matches, and giving you friendly
+      tools to read the question and write the answer. Version 5 of Express is
+      surprisingly small: six files, because the actual route-matching brain is rented
+      from a separate package.
+    </p>
+    <div class="flex flex-wrap gap-x-6 gap-y-2 border-t border-slate-200 pt-4 text-xs text-slate-500">
+      <span class="flex items-center gap-2"><span class="inline-block w-3.5 h-3.5 rounded-sm border-2 border-slate-500 bg-white"></span> module — one file, one job</span>
+      <span class="flex items-center gap-2"><span class="inline-block w-3.5 h-3.5 rounded-sm bg-indigo-100 border border-indigo-200"></span> subsystem — modules that work as a team</span>
+      <span class="flex items-center gap-2"><span class="font-mono bg-slate-100 border border-slate-200 rounded px-1">label</span> arrow label — the one thing that crosses that seam</span>
+      <span class="flex items-center gap-2"><span class="inline-block w-3.5 h-3.5 rounded-sm bg-slate-800"></span> outside tool the project drives</span>
+      <span class="flex items-center gap-2"><span class="inline-block w-3.5 h-3.5 rounded-sm border-2 border-dashed border-slate-400 bg-white"></span> files on disk</span>
+      <span class="flex items-center gap-2"><span class="font-mono text-[0.65rem] bg-slate-200 text-slate-600 rounded px-1">chip</span> outside technology a module drives (the <span class="font-mono">tags</span> button hides them)</span>
+    </div>
+  </header>
+
+  <section id="map" class="space-y-6">
+    <h2 class="font-serif text-2xl">1 · The map</h2>
+    <div id="mapWrap" class="relative rounded-lg border border-slate-200 bg-white p-4 pb-12 h-[75vh] overflow-hidden">
+      <div class="absolute top-3 right-3 z-10 flex gap-1">
+        <button id="zin"     class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">+</button>
+        <button id="zout"    class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">&minus;</button>
+        <button id="zreset"  class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">reset</button>
+        <button id="ztech"   class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">tags</button>
+        <button id="zfull"   class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">&#x26F6;</button>
+        <button id="zexport" class="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">save PNG</button>
+      </div>
+      <pre class="mermaid" id="mapCard">
+flowchart LR
+  subgraph FD["Front door"]
+    fac["<b>Factory</b><br/>express.js<br/><span class='techchip'>merge-descriptors</span>"]
+  end
+  subgraph APP["The live app"]
+    app["<b>Conductor</b><br/>application.js<br/><span class='techchip'>finalhandler</span>"]
+  end
+  subgraph ENV["The envelope"]
+    req["<b>Letter Reader</b><br/>request.js<br/><span class='techchip'>accepts</span> <span class='techchip'>proxy-addr</span>"]
+    res["<b>Letter Writer</b><br/>response.js<br/><span class='techchip'>send</span> <span class='techchip'>cookie</span>"]
+  end
+  subgraph REN["Rendering"]
+    view["<b>Template Finder</b><br/>view.js"]
+  end
+  subgraph HLP["Shared helpers"]
+    utils["<b>Toolbox</b><br/>utils.js<br/><span class='techchip'>etag</span> <span class='techchip'>qs</span>"]
+  end
+  nodehttp["node:http server"]
+  routerpkg["router (npm)"]
+  engine["template engine<br/>(ejs, pug, hbs, …)"]
+  bundled["bundled middleware<br/>body-parser · serve-static"]
+  viewsdisk[("views/#lt;name#gt;.#lt;ext#gt;")]
+  fac -->|"stamps out the callable app"| app
+  fac -->|"re-exports as express.json, express.static"| bundled
+  nodehttp -->|"every request: app(req, res)"| app
+  app -->|"listen: createServer(app)"| nodehttp
+  app -->|"grafts powers onto req"| req
+  app -->|"grafts powers onto res"| res
+  app -->|"handle(req, res, done)"| routerpkg
+  res -->|"res.render calls app.render"| app
+  app -->|"new View + view.render"| view
+  view -->|"looks the file up on disk"| viewsdisk
+  view -->|"engine(path, options, callback)"| engine
+  app -->|"compileETag, verb list"| utils
+  res -->|"normalizeType, setCharset"| utils
+  classDef ext fill:#1e293b,stroke:#0f172a,color:#f1f5f9
+  classDef store fill:#ffffff,stroke:#94a3b8,stroke-dasharray:4 4
+  class nodehttp,routerpkg,engine,bundled ext
+  class viewsdisk store
+  style FD fill:#fafaf9,stroke:#d6d3d1
+  style APP fill:#eef2ff,stroke:#c7d2fe
+  style ENV fill:#f0fdf4,stroke:#bbf7d0
+  style REN fill:#fefce8,stroke:#fde68a
+  style HLP fill:#eff6ff,stroke:#bfdbfe
+  click fac href "https://github.com/expressjs/express/blob/master/lib/express.js"
+  click app href "https://github.com/expressjs/express/blob/master/lib/application.js"
+  click req href "https://github.com/expressjs/express/blob/master/lib/request.js"
+  click res href "https://github.com/expressjs/express/blob/master/lib/response.js"
+  click view href "https://github.com/expressjs/express/blob/master/lib/view.js"
+  click utils href "https://github.com/expressjs/express/blob/master/lib/utils.js"
+      </pre>
+      <div class="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-100 border border-slate-200 px-3 py-1 text-xs text-slate-500">
+        drag to move · Ctrl+scroll or buttons to zoom · click a box to open its file on GitHub
+      </div>
+    </div>
+
+    <details class="action rounded-lg border border-slate-200 bg-white p-5" open>
+      <summary class="flex items-center gap-3">
+        <span class="chev inline-flex w-6 h-6 items-center justify-center rounded border border-slate-300 text-slate-500"></span>
+        <span class="font-semibold text-lg">Seams worth knowing</span>
+      </summary>
+      <ul class="mt-4 space-y-3 text-sm text-slate-600">
+        <li><span class="font-mono text-xs bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 mr-2">app.handle</span>
+          Every single request passes through this one function in the Conductor — it is where raw Node objects become Express objects, and where the request is handed to the router.</li>
+        <li><span class="font-mono text-xs bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 mr-2">this.router</span>
+          <span class="font-mono">app.use</span>, <span class="font-mono">app.get</span> and friends don't do any matching themselves — they all forward to the rented <span class="font-mono">router</span> package. Express's own code never decides which rule matches.</li>
+        <li><span class="font-mono text-xs bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 mr-2">__express(path, options, cb)</span>
+          The contract every template engine signs. The Template Finder knows nothing about EJS or Pug — only that the engine module exposes a function with this exact shape.</li>
+        <li><span class="font-mono text-xs bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 mr-2">Object.create(http.IncomingMessage.prototype)</span>
+          The Letter Reader and Letter Writer aren't objects that get created per request — they are prototypes, built once, that every request and response is pointed at.</li>
+        <li><span class="font-mono text-xs bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 mr-2">exports.methods</span>
+          One list of HTTP verb names in the Toolbox generates <span class="font-mono">app.get</span>, <span class="font-mono">app.post</span>, and all the others — they are stamped out in a loop, not written by hand.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section id="concept" class="space-y-6">
+    <h2 class="font-serif text-2xl">2 · The one idea everything hangs on: the graft</h2>
+    <p class="text-slate-600 max-w-3xl">
+      Express never wraps or copies Node's request and response objects — it <b>grafts new
+      abilities onto them mid-flight</b>. Node hands over two bare objects; one line in the
+      Conductor points each of them at an Express prototype; from that moment the same
+      objects answer to sixty new methods.
+    </p>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="rounded-lg border border-slate-300 bg-slate-100 p-5 space-y-2">
+        <h3 class="font-semibold">What Node gives you</h3>
+        <p class="text-sm text-slate-600">Two raw objects that can do little more than read bytes in and write bytes out.
+          No <span class="font-mono text-xs">req.ip</span>, no <span class="font-mono text-xs">res.send</span> — just streams and headers.</p>
+      </div>
+      <div class="rounded-lg border border-green-200 bg-green-50/70 p-5 space-y-2">
+        <h3 class="font-semibold">What the graft adds</h3>
+        <p class="text-sm text-slate-600">The same two objects, now with Express powers: the Letter Reader's questions
+          (<span class="font-mono text-xs">req.ip</span>, <span class="font-mono text-xs">req.accepts</span>) and the Letter Writer's
+          answers (<span class="font-mono text-xs">res.send</span>, <span class="font-mono text-xs">res.render</span>, <span class="font-mono text-xs">res.cookie</span>).</p>
+      </div>
+    </div>
+    <div class="rounded-lg bg-indigo-50 border border-indigo-200 p-4 text-sm text-slate-700">
+      In practice: <span class="font-mono text-xs">app.handle</span> runs
+      <span class="font-mono text-xs">Object.setPrototypeOf(req, this.request)</span> on every request —
+      that single line <i>is</i> Express. The route-matching brain is rented from the
+      <span class="font-mono text-xs">router</span> package, the file-streaming muscle from
+      <span class="font-mono text-xs">send</span>; what Express itself owns is the graft and the friendly API it grafts on.
+    </div>
+  </section>
+
+  <section id="modules" class="space-y-8">
+    <h2 class="font-serif text-2xl">3 · The modules, one by one</h2>
+
+    <div class="space-y-3">
+      <h3 class="text-xs uppercase tracking-widest text-slate-400 font-semibold">Front door — what you get when you require('express')</h3>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-stone-300 bg-stone-100/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Factory</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/express.js">express.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Stamps out a fresh app every time you call <span class="font-mono text-xs">express()</span>, and hangs the bundled tools (<span class="font-mono text-xs">express.json</span>, <span class="font-mono text-xs">express.static</span>, <span class="font-mono text-xs">express.Router</span>) on the outside for you to grab.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Conductor, Letter Reader, Letter Writer</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · plain JavaScript objects and prototypes</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · once, at startup, when your code calls <span class="font-mono">express()</span></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <h3 class="text-xs uppercase tracking-widest text-slate-400 font-semibold">The live app — every method your app answers to</h3>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-indigo-200 bg-indigo-50/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Conductor</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/application.js">application.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Owns everything a running app can do — <span class="font-mono text-xs">app.use</span>, <span class="font-mono text-xs">app.get</span>, <span class="font-mono text-xs">app.listen</span>, settings — and on every request performs the graft, then hands the request to the router to find the matching rule.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Letter Reader, Letter Writer, Template Finder, Toolbox</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · Node HTTP callbacks, the router package's handle() contract</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · every request; and at startup for app.listen and each rule you register</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <h3 class="text-xs uppercase tracking-widest text-slate-400 font-semibold">The envelope — reading the question, writing the answer</h3>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-green-200 bg-green-50/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Letter Reader</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/request.js">request.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Teaches the incoming request to answer questions about itself: who sent it (<span class="font-mono text-xs">req.ip</span>), what it wants back (<span class="font-mono text-xs">req.accepts</span>), whether it's fresh or stale, which subdomain it came through.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Conductor (reads app settings), Toolbox</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · HTTP headers, query strings, IP addresses</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · whenever your handler asks the request a question</p>
+        </div>
+        <div class="rounded-lg border border-green-200 bg-green-50/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Letter Writer</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/response.js">response.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Everything a reply can do — send text or JSON, stream a file with resume support, set cookies, redirect, or ask the Conductor to render a template. The biggest file in Express, because answering well is most of the job.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Conductor (for render), Toolbox</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · HTTP responses, JSON, cookies, file streams with Range support</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · whenever your handler answers — res.send, res.json, res.sendFile, res.render</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <h3 class="text-xs uppercase tracking-widest text-slate-400 font-semibold">Rendering &amp; helpers</h3>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div class="rounded-lg border border-yellow-200 bg-yellow-50/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Template Finder</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/view.js">view.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Given a template name like <span class="font-mono text-xs">"index"</span>, hunts down the actual file in your views folder, loads the right template engine for its extension, and asks the engine to turn template + data into HTML.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Conductor; drives whatever template engine you installed</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · file paths, the __express(path, options, cb) engine contract</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · when a handler calls res.render</p>
+        </div>
+        <div class="rounded-lg border border-blue-200 bg-blue-50/70 p-5 space-y-2">
+          <div class="flex items-baseline gap-2">
+            <h4 class="font-semibold text-lg">Toolbox</h4>
+            <a class="srclink font-mono text-xs text-slate-500" href="https://github.com/expressjs/express/blob/master/lib/utils.js">utils.js</a>
+          </div>
+          <p class="text-sm text-slate-600">Small shared tools the others reach for: generating ETags (the fingerprints browsers use to skip re-downloads), normalizing content types, and the list of HTTP verbs that <span class="font-mono text-xs">app.get</span>/<span class="font-mono text-xs">app.post</span> are stamped from.</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · Conductor, Letter Writer (they call in; it calls nobody)</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · plain functions in, plain values out</p>
+          <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · constantly, from inside the other modules</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="stack" class="space-y-4">
+    <h2 class="font-serif text-2xl">4 · What it's built with</h2>
+    <p class="text-slate-600 max-w-3xl">Everything runs inside your own Node process — no external
+      services. The heavy lifting is deliberately rented from single-purpose packages; the notable
+      ones are below, alongside roughly twenty tiny header helpers (fresh, vary, encodeurl, …) too
+      small to list one by one.</p>
+    <div class="rounded-lg border border-slate-200 bg-white overflow-hidden">
+      <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-400">
+            <th class="px-4 py-3 font-semibold">Technology</th>
+            <th class="px-4 py-3 font-semibold">What it is</th>
+            <th class="px-4 py-3 font-semibold">Who uses it, and for what</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-slate-600">
+          <tr class="bg-slate-50/70"><td colspan="3" class="px-4 py-1.5 text-[0.65rem] uppercase tracking-widest text-slate-400 font-semibold">Runtime / platform</td></tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">Node.js <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">≥ 18</span></td>
+            <td class="px-4 py-3">The JavaScript runtime; Express is a library that lives inside your Node program.</td>
+            <td class="px-4 py-3">The <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/application.js">Conductor</a> uses its http module directly — <span class="font-mono text-xs">app.listen</span> is <span class="font-mono text-xs">http.createServer(app)</span>.</td>
+          </tr>
+          <tr class="bg-slate-50/70"><td colspan="3" class="px-4 py-1.5 text-[0.65rem] uppercase tracking-widest text-slate-400 font-semibold">Languages</td></tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">JavaScript (CommonJS)</td>
+            <td class="px-4 py-3">Plain JavaScript, require/module.exports style — no build step, no TypeScript.</td>
+            <td class="px-4 py-3">All six modules.</td>
+          </tr>
+          <tr class="bg-slate-50/70"><td colspan="3" class="px-4 py-1.5 text-[0.65rem] uppercase tracking-widest text-slate-400 font-semibold">Rendering</td></tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">template engines (ejs, pug, hbs, …)</td>
+            <td class="px-4 py-3">User-supplied page generators — Express ships none of them, only the socket they plug into.</td>
+            <td class="px-4 py-3">Only the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/view.js">Template Finder</a> touches them, through the <span class="font-mono text-xs">__express</span> contract.</td>
+          </tr>
+          <tr class="bg-slate-50/70"><td colspan="3" class="px-4 py-1.5 text-[0.65rem] uppercase tracking-widest text-slate-400 font-semibold">Processing tools (npm)</td></tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">router <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">v2</span></td>
+            <td class="px-4 py-3">The route-matching engine — decides which of your rules answers each request.</td>
+            <td class="px-4 py-3">Only the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/application.js">Conductor</a> — every app.use/app.get forwards here. A sole-user, load-bearing seam.</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">body-parser <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">v2</span></td>
+            <td class="px-4 py-3">Turns raw request bytes into usable JSON or form objects.</td>
+            <td class="px-4 py-3">The <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/express.js">Factory</a> re-exports it as <span class="font-mono text-xs">express.json</span> and friends; Express itself never calls it.</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">send <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">v1</span></td>
+            <td class="px-4 py-3">Streams files to the browser with pause/resume (Range) and caching support.</td>
+            <td class="px-4 py-3">Only the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/response.js">Letter Writer</a>, inside <span class="font-mono text-xs">res.sendFile</span> and <span class="font-mono text-xs">res.download</span>.</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">serve-static <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">v2</span></td>
+            <td class="px-4 py-3">Serves a whole folder of files (images, CSS) as-is.</td>
+            <td class="px-4 py-3">Re-exported by the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/express.js">Factory</a> as <span class="font-mono text-xs">express.static</span>.</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">finalhandler <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[0.65rem] text-slate-400">v2</span></td>
+            <td class="px-4 py-3">The answerer of last resort — replies 404 or 500 when none of your rules did.</td>
+            <td class="px-4 py-3">Only the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/application.js">Conductor</a>, as the "done" callback behind every request.</td>
+          </tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">accepts · type-is · proxy-addr · qs</td>
+            <td class="px-4 py-3">Question-answering helpers: what formats the visitor accepts, what was sent, who really sent it, what the query string means.</td>
+            <td class="px-4 py-3">The <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/request.js">Letter Reader</a> (and <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/utils.js">Toolbox</a> for qs).</td>
+          </tr>
+          <tr class="bg-slate-50/70"><td colspan="3" class="px-4 py-1.5 text-[0.65rem] uppercase tracking-widest text-slate-400 font-semibold">Data &amp; wire formats</td></tr>
+          <tr>
+            <td class="px-4 py-3 font-mono text-xs">HTTP · JSON · cookies · ETags</td>
+            <td class="px-4 py-3">What actually crosses the wire: HTTP messages carrying JSON or form bodies, signed cookies, and ETag fingerprints for caching.</td>
+            <td class="px-4 py-3">The <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/response.js">Letter Writer</a> writes them (cookie, etag packages); the <a class="srclink" href="https://github.com/expressjs/express/blob/master/lib/request.js">Letter Reader</a> reads them.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="actions" class="space-y-4">
+    <h2 class="font-serif text-2xl">5 · Follow an action</h2>
+
+    <details class="action rounded-lg border border-slate-200 bg-white p-5">
+      <summary class="flex items-center gap-3">
+        <span class="chev inline-flex w-6 h-6 items-center justify-center rounded border border-slate-300 text-slate-500"></span>
+        <span class="text-lg">A visitor's browser asks for <span class="font-semibold bg-indigo-100 rounded px-1.5">/hello</span> and your handler answers</span>
+      </summary>
+      <div class="overflow-x-auto mt-4">
+<pre class="mermaid-lazy">
+sequenceDiagram
+  participant B as Browser
+  participant H as node:http
+  participant C as Conductor (application.js)
+  participant R as router (npm)
+  participant Y as Your handler
+  participant W as Letter Writer (response.js)
+  B->>H: GET /hello
+  H->>C: app(req, res) — the app itself is the callback
+  Note over C: the graft: Object.setPrototypeOf points req and res at the Express prototypes
+  C->>R: handle(req, res, done)
+  R->>Y: your app.get('/hello') function runs
+  Y->>W: res.send('Hi there')
+  W-->>B: HTTP response with Content-Type, Content-Length, ETag
+  Note over R: if no rule matched, done() falls through to finalhandler — that's your 404
+</pre>
+      </div>
+      <p class="mt-4 text-sm text-slate-600">The diagram can't show the strangest part: the
+        <b>app itself is the function</b> Node calls. There is no dispatcher object — calling
+        <span class="font-mono text-xs">app.listen</span> registers the app, a callable, directly
+        as Node's request callback.</p>
+    </details>
+
+    <details class="action rounded-lg border border-slate-200 bg-white p-5">
+      <summary class="flex items-center gap-3">
+        <span class="chev inline-flex w-6 h-6 items-center justify-center rounded border border-slate-300 text-slate-500"></span>
+        <span class="text-lg">A handler calls <span class="font-semibold bg-yellow-100 rounded px-1.5">res.render('index')</span></span>
+      </summary>
+      <div class="overflow-x-auto mt-4">
+<pre class="mermaid-lazy">
+sequenceDiagram
+  participant W as Letter Writer (response.js)
+  participant C as Conductor (application.js)
+  participant F as Template Finder (view.js)
+  participant E as Template engine
+  W->>C: app.render('index', locals)
+  C->>C: view cache hit? if not…
+  C->>F: new View('index', root: views/, engines)
+  F->>F: finds views/index.ejs on disk (fs.stat)
+  F->>E: engine(path, options, callback) — the __express contract
+  E-->>F: finished HTML string
+  F-->>C: callback(null, html)
+  C-->>W: default callback is res.send(html)
+  W-->>W: sets Content-Type, ETag — and the reply goes out
+</pre>
+      </div>
+      <p class="mt-4 text-sm text-slate-600">The non-obvious fact: Express has <b>no idea how
+        templates work</b>. The Template Finder loads whatever package matches the file
+        extension and calls its <span class="font-mono text-xs">__express</span> function —
+        that one shared function shape is the whole plugin system.</p>
+    </details>
+  </section>
+
+  <footer class="border-t border-slate-200 pt-6 text-xs text-slate-400">
+    Generated by the <a class="srclink" href="https://github.com/Ville-Ikonen/project-diagram">project-diagram</a> skill —
+    demo run on expressjs/express 5.2.1. In normal use the boxes open your local files in
+    VS Code; this demo links to GitHub instead.
+  </footer>
+</main>
+</body>
+</html>
