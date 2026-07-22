@@ -38,7 +38,14 @@ Two modes:
 
 ## Install
 
-Clone into your Claude Code skills directory:
+With the [skills CLI](https://skills.sh) (same installer Matt Pocock's skills use):
+
+```bash
+npx skills@latest add Ville-Ikonen/project-diagram      # current project
+npx skills@latest add Ville-Ikonen/project-diagram -g   # globally, for every project
+```
+
+Or clone it directly into your Claude Code skills directory:
 
 ```bash
 # macOS / Linux
@@ -48,8 +55,7 @@ git clone https://github.com/Ville-Ikonen/project-diagram ~/.claude/skills/proje
 git clone https://github.com/Ville-Ikonen/project-diagram $env:USERPROFILE\.claude\skills\project-diagram
 ```
 
-That's it — `/project-diagram` appears in your next Claude Code session. (A per-project
-install under `<repo>/.claude/skills/` works the same way.)
+Either way, `/project-diagram` appears in your next Claude Code session.
 
 ## Use
 
