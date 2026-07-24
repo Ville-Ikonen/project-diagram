@@ -1,13 +1,14 @@
 ---
 name: project-diagram
-description: Draw a codebase as a visual map — a self-contained HTML report with a pannable overview diagram, plain-language module cards, and "follow an action" walkthroughs. Use when the user wants a diagram, map, or overview of how a project fits together; when a proposed plan or refactor should be drawn as an overlay on that map; or when another skill (wayfinder, grill-me, grill-with-docs) offers to draw a plan.
+description: Draw a codebase as a visual map — a self-contained HTML report a non-coder can read. Use when the user wants a map, diagram, or overview of how a project fits together; when a proposed plan or refactor should be drawn as an overlay on that map; or when another skill (wayfinder, grill-me, grill-with-docs) offers to draw a plan.
 argument-hint: "[plan file or the plan in prose — omit for an as-is map of the current repo]"
 ---
 
 # Project Diagram
 
-Draw how a project fits together as one self-contained HTML report, written for a reader
-who is **not an experienced coder**. Two modes:
+Draw how a project fits together as one self-contained HTML report, written for **the
+Visitor** — a curious reader who is not an experienced coder. Every sentence in the
+report must survive the Visitor. Two modes:
 
 - **As-is** (default): map the current repo — overview map with labeled seams, the seams
   worth knowing, the one key concept, a plain-language card per module, a "what it's
@@ -46,7 +47,7 @@ granularity to hit that budget:
   files only where the report's story needs the detail (the subsystem a plan touches,
   the hot path an action follows).
 
-Stop reading when every module card can be written — one jargon-free sentence plus
+Stop reading when every module card can be written — one Visitor-readable sentence plus
 `talks to` / `speaks` / `when`. That takes entry points, imports/exports, and doc
 comments; it does not take function bodies.
 
@@ -74,6 +75,9 @@ Follow [HTML-REPORT.md](HTML-REPORT.md) — the locked scaffold, layer templates
 card template, plan-overlay marks, and the Mermaid/pan-zoom gotchas. Write the file to
 the OS temp dir (`%TEMP%` on Windows, else `$TMPDIR`/`/tmp`) as
 `<tmpdir>/project-diagram-<repo>-<yyyy-mm-dd>.html`.
+
+Done when all six layers are present in order and every module from step 1 has both a
+map node and a card.
 
 ### 4. Verify, open, clean up
 

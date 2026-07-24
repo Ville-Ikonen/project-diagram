@@ -1,8 +1,7 @@
 # HTML Report Format
 
-One self-contained HTML file: Tailwind + Mermaid + svg-pan-zoom via CDN, written to the
-OS temp dir, auto-opened. The reader is **not an experienced coder** — every sentence in
-the report must survive that reader.
+One self-contained HTML file: Tailwind + Mermaid + svg-pan-zoom via CDN. Every sentence
+in the report must survive the Visitor.
 
 Layer order is locked:
 
@@ -260,9 +259,8 @@ Mermaid `flowchart LR` conventions:
   a file format, a click. An unlabeled arrow is an unfinished thought.
 - Literal angle brackets in node/edge labels (`projects/<name>/`, generics) must use
   Mermaid's entity codes: `projects/#lt;name#gt;/` — never `&lt;`/`&gt;` (see Gotchas).
-- `click <id> href "vscode://file/<abs path>"` per module node — **exactly one space**
-  between the node id and `href` (more breaks the click silently), and `vscode://`, not
-  `file://` (browsers reject it).
+- `click <id> href "vscode://file/<abs path>"` per module node — `vscode://`, not
+  `file://` (browsers reject it), and the spacing is load-bearing (see Gotchas).
 
 ## Seams worth knowing
 
@@ -271,8 +269,8 @@ via the same chevron treatment as the action sections, but **open by default** (
 summary holds the chev box + "Seams worth knowing"; the lazy-render toggle handler
 ignores it because it contains no `mermaid-lazy` block). Inside: `<ul>` of 3–6 items,
 each a mono chip with the seam's name
-(the function/constant/format that IS the seam) plus one sentence a non-coder can
-follow: what the seam guarantees, said concretely ("all bars-to-frames math lives in the
+(the function/constant/format that IS the seam) plus one Visitor-readable sentence:
+what the seam guarantees, said concretely ("all bars-to-frames math lives in the
 Metronome; nobody does the math themselves").
 
 ## Key-concept spotlight
@@ -295,7 +293,7 @@ border-green-200`). Card template:
     <h4 class="font-semibold text-lg">Nickname</h4>
     <a class="srclink font-mono text-xs text-slate-500" href="vscode://file/...">file.js</a>
   </div>
-  <p class="text-sm text-slate-600">One jargon-free sentence: what it does and why it exists.</p>
+  <p class="text-sm text-slate-600">One Visitor-readable sentence: what it does and why it exists.</p>
   <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">talks to</span> · other Nicknames</p>
   <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">speaks</span> · concrete formats — JSON over HTTP, .jsonl lines, raw pipes, DevTools protocol</p>
   <p class="text-xs text-slate-500"><span class="uppercase tracking-wider">when</span> · what user action or condition triggers it</p>
@@ -327,8 +325,8 @@ Three columns, unchanged from the proven libraries pattern:
 
 - **Technology** — mono name + a muted major-version chip where a version exists (npm
   libraries, the runtime — not JavaScript or MP4).
-- **What it is** — one plain-language sentence a non-coder can follow ("the universal
-  video/audio converter"), never the package's own tagline.
+- **What it is** — one Visitor-readable sentence ("the universal video/audio
+  converter"), never the package's own tagline.
 - **Who uses it, and for what** — Nicknames with `srclink` file links; name the concrete
   job each user does with it. "Only the X uses it" is worth saying when true — sole-user
   seams are load-bearing facts.
@@ -347,7 +345,7 @@ action word in a tinted chip. Inside: an `overflow-x-auto` div holding
 short prose paragraph with the one non-obvious fact the diagram can't show.
 
 `sequenceDiagram` conventions: participants as `Nickname (file.js)` so `decorate()`
-matches on the nickname prefix; every message a plain-language step; `loop` frames for
+matches on the nickname prefix; every message a Visitor-readable step; `loop` frames for
 repetition (styled orange by the scaffold); `Note over` for side effects. Detail is
 welcome here — this is the layer that rewards close reading.
 
@@ -372,7 +370,7 @@ On the map:
 
 Below the map:
 
-- **"What the plan changes"** — new section directly under the map: one plain-language
+- **"What the plan changes"** — new section directly under the map: one Visitor-readable
   bullet per change (new / changed / removed), naming affected modules by Nickname.
 - **Module cards**: new modules get real cards (pale emerald tint, dashed border, a
   "new" badge); changed modules keep their card plus one amber-tinted line
@@ -390,7 +388,7 @@ Below the map:
 
 ## Tone
 
-Written for someone who is not an experienced coder. Nicknames everywhere — Capital
+Written for the Visitor. Nicknames everywhere — Capital
 Names in map, cards, prose, and sequence participants; filenames appear only as the
 small mono badges. Plain, concrete, short: "Films an animation: steps it forward one
 frame at a time, photographs each frame." No hedging, no "essentially", no architecture
@@ -411,7 +409,6 @@ are welcome when they earn a sentence's work.
   `<stampﬂ-` `°gt;`). Rule: `#lt;`/`#gt;` in flowcharts, `&lt;`/`&gt;` in sequence
   diagrams — and eyeball placeholder labels at zoom after rendering, because this
   failure mode is silent.
-- Browser-automation tools (Playwright MCP) block `file://` — verify over localhost.
 - svg-pan-zoom: strip Mermaid's inline `style` attr, set width/height to 100%, gate
   wheel zoom on Ctrl keydown/keyup, and disable it on window blur (a missed keyup
   otherwise leaves zoom stuck on).
